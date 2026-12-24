@@ -197,10 +197,28 @@
                         0 0 0 4px rgba(255,255,255,0.35);
         }
 
+        .stamp.beef {
+            background: radial-gradient(circle at 35% 30%, #d98a63, #a85436);
+            box-shadow: 0 6px 14px -5px rgba(140,62,36,0.6),
+                        0 0 0 4px rgba(255,255,255,0.35);
+        }
+
         .stamp-icon {
             display: flex; justify-content: center; align-items: center;
             font-size: 1.25rem; line-height: 1;
             filter: drop-shadow(0 1px 1px rgba(0,0,0,0.18));
+        }
+
+        /* Count badge for multi-heart days */
+        .count-badge {
+            position: absolute; top: 3px; right: 3px;
+            min-width: 15px; height: 15px; padding: 0 3px;
+            display: flex; align-items: center; justify-content: center;
+            background: #fff; color: var(--accent-deep);
+            font-size: 0.6rem; font-weight: 700; line-height: 1;
+            border-radius: 8px;
+            box-shadow: 0 1px 3px rgba(200,77,108,0.45);
+            z-index: 3; pointer-events: none;
         }
 
         footer {
@@ -212,6 +230,7 @@
         footer .dot { width: 9px; height: 9px; border-radius: 50%; }
         footer .dot.h { background: linear-gradient(160deg, var(--stamp-heart-1), var(--stamp-heart-2)); }
         footer .dot.d { background: linear-gradient(160deg, var(--stamp-drop-1), var(--stamp-drop-2)); }
+        footer .dot.b { background: linear-gradient(160deg, #d98a63, #a85436); }
         footer b { color: var(--ink); font-weight: 700; }
 
         @media (prefers-reduced-motion: reduce) {
@@ -237,6 +256,7 @@
         <div class="calendar-grid" id="grid"></div>
         <footer>
             <span class="tally"><span class="dot h"></span><b id="tallyHeart">0</b> fornicates</span>
+            <span class="tally"><span class="dot b"></span><b id="tallyBeef">0</b> beef</span>
         </footer>
     </div>
 
@@ -322,33 +342,52 @@
                 activeUnsubscribe = monthRef;
             onValue(monthRef, (snapshot) => {
                 const data = snapshot.val() || {};
-                // Clear existing stamps in UI
-                document.querySelectorAll('.stamp').forEach(s => s.remove());
+                // Clear existing stamps + badges in UI
+                document.querySelectorAll('.stamp, .count-badge').forEach(s => s.remove());
 
-                let heartCount = 0, dropCount = 0;
+                let heartTotal = 0, beefCount = 0;
 
                 Object.keys(data).forEach(dayNum => {
                     const stampType = data[dayNum];
-                    if (stampType) {
-                        if (stampType === 'droplet') dropCount++; else heartCount++;
-                        const cell = document.getElementById(`day-${dayNum}`);
-                        if (cell) {
-                            const s = document.createElement('div');
-                            s.className = `stamp ${stampType === 'droplet' ? 'droplet' : ''}`;
+                    if (!stampType) return;
 
-                            // Create a wrapper for the icon to handle rotation
-                            const icon = document.createElement('span');
-                            icon.className = 'stamp-icon';
-                            icon.innerHTML = stampType === 'droplet' ? '💧' : '❤';
+                    const cell = document.getElementById(`day-${dayNum}`);
+                    if (!cell) return;
 
-                            s.appendChild(icon);
-                            cell.appendChild(s);
-                        }
+                    const heartN = heartCountOf(stampType); // >0 for heart days, else 0
+                    if (heartN > 0) heartTotal += heartN;
+                    else if (stampType === 'beef') beefCount++;
+
+                    const s = document.createElement('div');
+                    s.className = `stamp ${stampType === 'droplet' ? 'droplet' : (stampType === 'beef' ? 'beef' : '')}`;
+
+                    const icon = document.createElement('span');
+                    icon.className = 'stamp-icon';
+                    icon.innerHTML = stampType === 'droplet' ? '💧' : (stampType === 'beef' ? '🥩' : '❤');
+
+                    s.appendChild(icon);
+                    cell.appendChild(s);
+
+                    // Count badge only when a day has 2+ hearts
+                    if (heartN > 1) {
+                        const badge = document.createElement('span');
+                        badge.className = 'count-badge';
+                        badge.innerText = heartN;
+                        cell.appendChild(badge);
                     }
                 });
 
-                document.getElementById('tallyHeart').innerText = heartCount;
+                document.getElementById('tallyHeart').innerText = heartTotal;
+                document.getElementById('tallyBeef').innerText = beefCount;
             });
+        }
+
+        // Normalize a stored value to a heart count. Legacy 'heart' = 1.
+        // Returns 0 for droplet / beef / empty.
+        function heartCountOf(val) {
+            if (val === 'heart') return 1;
+            const n = Number(val);
+            return Number.isInteger(n) && n > 0 ? n : 0;
         }
 
         window.toggleStamp = (dayNum) => {
@@ -357,15 +396,21 @@
             const dayRef = ref(db, `stamps/${year}/${month}/${dayNum}`);
 
             onValue(dayRef, (snap) => {
-                const currentVal = snap.val(); // This will be null, 'heart', or 'droplet'
+                const currentVal = snap.val(); // null | 'heart' | number | 'droplet' | 'beef'
+                const hearts = heartCountOf(currentVal);
                 let newVal;
 
+                // Cycle: empty -> 1 -> 2 -> 3 -> beef -> droplet -> empty
                 if (!currentVal) {
-                    newVal = 'heart';
-                } else if (currentVal === 'heart') {
+                    newVal = 1;
+                } else if (hearts > 0 && hearts < 3) {
+                    newVal = hearts + 1;
+                } else if (hearts >= 3) {
+                    newVal = 'beef';
+                } else if (currentVal === 'beef') {
                     newVal = 'droplet';
                 } else {
-                    newVal = null; // Remove stamp
+                    newVal = null; // droplet (or anything else) -> clear
                 }
 
                 set(dayRef, newVal);
